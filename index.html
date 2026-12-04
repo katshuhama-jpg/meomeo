@@ -1558,9 +1558,11 @@ function homeHtml(){const h=curHouse(),tp=TPL[h.tpl];const inside=h.rooms.filter
   if(up)html+=task(`<img src="houses/h${h.tpl}.webp" alt="">`,`Lên ${up.n}`,h.lot.area<up.min?`Cần lô từ ${up.min} m², lô này ${h.lot.area} m²`:`${up.rooms} phòng${up.out.length>tp.out.length?', thêm '+up.out.slice(tp.out.length).map(o=>ROOMT[OUT_T[o]].n.toLowerCase()).join(', '):''}`,
     h.lot.area<up.min?'':`<button type="button" class="btn small" id="upg"${st.xu<up.xu?' disabled':''}>${M(up.xu,'xu')}</button>`);
   if(st.houses.length>1)html+=`<h3>Nhà của bạn ${st.houses.length}/5</h3><div class="list">${st.houses.map((x,i)=>{const n=st.cats.filter(c=>c.h===x.id).length;
-    return `<div class="li"><div class="ic"><img src="houses/h${x.tpl}.webp" alt=""></div><div class="tx"><b>${esc(houseName(x))}${i===st.ch?' · đang xem':''}</b><small>${x.rent?`Cho thuê, +${fmt(rentOf(x))} xu mỗi ngày`:`${n} mèo`}</small></div>
+    return `<div class="li"><div class="ic"><img src="houses/h${x.tpl}.webp" alt=""></div><div class="tx"><b>${esc(houseName(x))}${i===st.ch?' · đang xem':''}</b><small>${x.rent?`Cho thuê, +${fmt(rentOf(x))} xu mỗi ngày`:`${n} mèo`} · bán được ${fmt(sellHouseVal(x))} xu</small></div>
       ${i===st.ch?'':`<button type="button" class="btn small ghost" data-go="${i}"${x.rent?' disabled':''}>Sang</button>`}
-      <button type="button" class="btn small ghost" data-rent="${i}"${!x.rent&&(n||st.houses.filter(y=>!y.rent).length<2)?' disabled':''}>${x.rent?'Thôi thuê':'Cho thuê'}</button></div>`}).join('')}</div>`;
+      <button type="button" class="btn small ghost" data-rent="${i}"${!x.rent&&(n||st.houses.filter(y=>!y.rent).length<2)?' disabled':''}>${x.rent?'Thôi thuê':'Cho thuê'}</button>
+      <button type="button" class="btn small ghost" data-sellh="${i}"${canSellHouse(i)?'':' disabled'}>Bán</button></div>`}).join('')}</div>
+    <p class="hint">Bán nhà được 70% tiền đất, tiền xây nhà và xây phòng. Đồ đạc cất vào kho, mèo chuyển sang nhà khác (hết chỗ thì vào Phòng chờ).</p>`;
   html+=`<details class="more"><summary>Mua đất xây nhà mới (${st.houses.length}/5 nhà)</summary><div class="list">${ZONES.map((z,i)=>{const lock=z.need();
     return `<div class="li${lock?' off':''}"><div class="tx"><b>${z.n}</b><small>${lock?esc(lock):`${z.area[0]}-${z.area[1]} m² · từ ${fmt(z.price[0])} xu`}</small></div>${lock?'':`<button type="button" class="btn small ghost" data-zone="${i}">${zoneOpen===i?'Ẩn':'Xem lô'}</button>`}</div>
     ${zoneOpen===i?`<div class="list" style="padding-left:10px">${LOTS[i].map(l=>{const own=st.lots.some(x=>x.z===i&&x.i===l.i);const fit=TPL.filter(t=>t.min<=l.area).pop();
@@ -1579,11 +1581,26 @@ function bindHome(P){const h=curHouse();
   if($('upg'))$('upg').onclick=e=>{const up=TPL[h.tpl+1];twoTap(e.currentTarget,'upg',`Trả ${fmt(up.xu)} xu?`,()=>{st.xu-=up.xu;h.tpl++;syncOutdoor(h);rebalance();save();renderRooms();toast(`Đã lên ${up.n}`);render()})};
   bind(P,'[data-go]',el=>{st.ch=+el.dataset.go;st.cur=0;save();view();actors.clear();syncRoom();renderRooms();render()});
   bind(P,'[data-rent]',el=>{const x=st.houses[+el.dataset.rent];x.rent=!x.rent;if(x.rent&&st.ch===+el.dataset.rent){st.ch=st.houses.findIndex(y=>!y.rent);st.cur=0;actors.clear();syncRoom();renderRooms()}save();render()});
+  bind(P,'[data-sellh]',el=>{const i=+el.dataset.sellh,x=st.houses[i];if(!canSellHouse(i))return;const v=sellHouseVal(x);
+    twoTap(el,'sellh'+x.id,`Bán lấy ${short(v)} xu?`,()=>sellHouse(i))});
   bind(P,'[data-zone]',el=>{const z=+el.dataset.zone;zoneOpen=zoneOpen===z?-1:z;render();const d=P.querySelectorAll('details.more');d[d.length-1].open=true});
   bind(P,'[data-lot]',el=>{const [z,i]=el.dataset.lot.split(':').map(Number);const l=LOTS[z][i];if(st.xu<l.price)return;twoTap(el,'lot'+z+i,`Mua lô ${fmt(l.price)} xu?`,()=>buyLot(l))});
   bind(P,'[data-mk]',el=>{const [k,n]=el.dataset.mk.split(':'),v=+n;if(!(v>0))return;
     if(k==='buy'){if(st.fish<v*BUY_XU)return;st.fish-=v*BUY_XU;st.xu+=v;toast(`+${fmt(v)} xu`)}else{if(st.xu<v)return;st.xu-=v;st.fish+=v*SELL_XU;toast(`+${fmt(v*SELL_XU)} cá`)}
     save();renderHud();render()})}
+// Bán nhà: được 70% tiền đất + xây nhà + xây phòng; đồ đạc vào kho, mèo dọn sang nhà khác
+const SELL_H=.7;
+function sellHouseVal(x){const l=x.lot.i>=0&&LOTS[x.lot.z]?LOTS[x.lot.z][x.lot.i]:null;const land=l?l.price:ZONES[x.lot.z].price[0];
+  const rooms=x.rooms.reduce((a,r)=>a+(ROOMT[r.t].xu||0),0)-(ROOMT[0].xu);return Math.round((land+TPL[x.tpl].xu+Math.max(0,rooms))*SELL_H/10)*10}
+const canSellHouse=i=>st.houses.length>1&&st.houses.some((y,j)=>j!==i&&!y.rent);
+function sellHouse(i){if(!canSellHouse(i))return;const x=st.houses[i],v=sellHouseVal(x);ensureInv();let nf=0;
+  x.rooms.forEach(r=>{for(const k in r.furn){const id=baseId(k),f=fid(k);if(!f)continue;(st.inv[id]=st.inv[id]||[]).push(f.toilet?{dirt:r.furn[k].dirt||0}:{});nf++}});
+  const moved=st.cats.filter(c=>c.h===x.id);moved.forEach(c=>{c.h=-1});
+  st.houses.splice(i,1);st.lots=(st.lots||[]).filter(l=>!(l.z===x.lot.z&&l.i===x.lot.i));
+  if(st.ch===i||st.houses[st.ch]&&st.houses[st.ch].rent||st.ch>=st.houses.length)st.ch=Math.max(0,st.houses.findIndex(y=>!y.rent));else if(st.ch>i)st.ch--;
+  st.cur=0;st.xu+=v;rebalance();const wait=moved.filter(c=>c.h<0).length;
+  logEv(`Bán ${houseName(x)}, +${fmt(v)} xu`);save();view();actors.clear();syncRoom();renderRooms();renderHud();
+  toast(`Đã bán ${houseName(x)}, +${fmt(v)} xu${nf?`. ${nf} món đồ vào kho`:''}${moved.length?`. ${moved.length-wait} mèo dọn sang nhà khác${wait?`, ${wait} vào Phòng chờ`:''}`:''}`,4500);render()}
 const rentOf=x=>Math.round(zoneOf(x).rent*(x.lot.z===3?1.5:1)*TPL[x.tpl].rooms/2);
 function buyLot(l){const fit=TPL.map((t,i)=>[t,i]).filter(([t])=>t.min<=l.area);
   sheet(`<h2>Lô ${l.i+1} · ${ZONES[l.z].n}</h2><p class="hint">${l.area} m². Chọn mẫu nhà để xây ngay (giá lô ${fmt(l.price)} xu cộng giá xây).</p>
